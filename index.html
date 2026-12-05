@@ -1050,8 +1050,8 @@
                             </div>
                             <div class="material-option" onclick="selectMaterial('pacote', this)">
                                 <span class="mat-icon">📦</span>
-                                <strong>Pacote</strong>
-                                <p>+R$ 0,50/km</p>
+                                <strong>Pacote até 5 kilos</strong>
+                                <p></p>
                             </div>
                             <div class="material-option" onclick="selectMaterial('caixa', this)">
                                 <span class="mat-icon">📫</span>
@@ -1308,7 +1308,7 @@
 
                 const distance = calculateHaversine(pickupCoords.lat, pickupCoords.lng, destCoords.lat, destCoords.lng);
 
-                const basePricePerKm = 2.00;
+                const basePricePerKm = 1.90;
                 const materialExtra = materialPrices[selectedMaterial] || 0;
                 const pricePerKm = basePricePerKm + materialExtra;
                 const totalPrice = Math.max(12, distance * pricePerKm);
