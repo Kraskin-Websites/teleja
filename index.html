@@ -1093,7 +1093,7 @@
 
                     <!-- Results Display -->
                     <div id="resultsDisplay" class="results-display">
-                        <div class="result-item">📍 Distância estimada</div>
+                        <div class="result-item">📍 Distância rodoviária</div>
                         <div class="result-item"><strong><span id="distanceResult">0</span> km</strong></div>
                         <div class="result-item result-price">💰 <span id="priceResult">R$ 0,00</span></div>
                     </div>
@@ -1136,6 +1136,12 @@
 
     <!-- WhatsApp Float -->
     <a href="https://wa.me/5511999999999" class="whatsapp-float" target="_blank" title="Fale conosco no WhatsApp">💬</a>
+
+    <!--
+        OPENROUTESERVICE: substitua SUA_CHAVE_OPENROUTESERVICE_AQUI pela sua chave gratuita.
+        A chave pode ficar neste HTML para este teste de baixo volume; restrinja-a ao domínio
+        publicado no painel do OpenRouteService quando essa opção estiver disponível.
+    -->
 
     <script>
         let selectedMaterial = null;
@@ -1270,6 +1276,63 @@
         document.getElementById('pickupNumber').addEventListener('change', calculateDistance);
         document.getElementById('destinationNumber').addEventListener('change', calculateDistance);
 
+        // Chave gratuita do OpenRouteService. Substitua pelo valor criado no painel do serviço.
+        const ORS_API_KEY = 'eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6IjRlZWIwZmEwMmM2OTQ5NDBiYzg3ZmE0ZTkwYTNjZjIzIiwiaCI6Im11cm11cjY0In0=';
+
+        async function geocodeWithOpenRouteService(address) {
+            if (ORS_API_KEY === 'SUA_CHAVE_OPENROUTESERVICE_AQUI') {
+                throw new Error('Insira sua chave gratuita do OpenRouteService no index.html.');
+            }
+
+            const url = new URL('https://api.openrouteservice.org/geocode/search');
+            url.searchParams.set('api_key', ORS_API_KEY);
+            url.searchParams.set('text', address);
+            url.searchParams.set('boundary.country', 'BR');
+            url.searchParams.set('size', '1');
+
+            const response = await fetch(url);
+            if (!response.ok) {
+                throw new Error(`OpenRouteService não conseguiu localizar o endereço (HTTP ${response.status}).`);
+            }
+
+            const data = await response.json();
+            const coordinates = data.features?.[0]?.geometry?.coordinates;
+            if (!coordinates || coordinates.length < 2) {
+                throw new Error('Endereço não localizado. Confira os CEPs e números informados.');
+            }
+
+            return coordinates;
+        }
+
+        // Calcula a distância rodoviária real usando OpenRouteService/OSM.
+        async function getOpenRouteServiceRoadDistance(origin, destination) {
+            const [originCoordinates, destinationCoordinates] = await Promise.all([
+                geocodeWithOpenRouteService(origin),
+                geocodeWithOpenRouteService(destination)
+            ]);
+
+            const url = new URL('https://api.openrouteservice.org/v2/directions/driving-car');
+            url.searchParams.set('api_key', ORS_API_KEY);
+            url.searchParams.set('start', `${originCoordinates[0]},${originCoordinates[1]}`);
+            url.searchParams.set('end', `${destinationCoordinates[0]},${destinationCoordinates[1]}`);
+
+            const response = await fetch(url);
+            if (!response.ok) {
+                throw new Error(`OpenRouteService não encontrou uma rota (HTTP ${response.status}).`);
+            }
+
+            const data = await response.json();
+            const meters = data.features?.[0]?.properties?.segments?.reduce((total, segment) => {
+                return total + (segment.distance || 0);
+            }, 0);
+
+            if (!meters) {
+                throw new Error('A rota não retornou uma distância válida.');
+            }
+
+            return meters / 1000;
+        }
+
         async function calculateDistance() {
             const pickupCep = document.getElementById('pickupCep').value.replace('-', '');
             const destinationCep = document.getElementById('destinationCep').value.replace('-', '');
@@ -1295,45 +1358,28 @@
                     return;
                 }
 
-                const getCoords = (cep) => {
-                    const seed = parseInt(cep.replace(/\D/g, ''));
-                    return {
-                        lat: -23.5 + (seed % 1000) / 10000,
-                        lng: -46.6 + (seed % 700) / 10000
-                    };
-                };
+                // O número é importante: o CEP sozinho representa uma área, não um ponto exato.
+                const origin = `${pickupNumber}, ${pickupAddress}`;
+                const destination = `${destinationNumber}, ${destinationAddress}`;
+                const distance = await getOpenRouteServiceRoadDistance(origin, destination);
 
-                const pickupCoords = getCoords(pickupCep);
-                const destCoords = getCoords(destinationCep);
-
-                const distance = calculateHaversine(pickupCoords.lat, pickupCoords.lng, destCoords.lat, destCoords.lng);
-
-                const basePricePerKm = 1.90;
+                const basePricePerKm = 2.00;
                 const materialExtra = materialPrices[selectedMaterial] || 0;
                 const pricePerKm = basePricePerKm + materialExtra;
                 const totalPrice = Math.max(12, distance * pricePerKm);
 
-                document.getElementById('distanceResult').textContent = distance.toFixed(1);
-                document.getElementById('priceResult').textContent = 'R$ ' + totalPrice.toFixed(2);
+                document.getElementById('distanceResult').textContent = distance.toFixed(2);
+                document.getElementById('priceResult').textContent = 'R$ ' + totalPrice.toFixed(2).replace('.', ',');
                 document.getElementById('resultsDisplay').classList.add('show');
 
-                document.getElementById('freteForm').dataset.distance = distance.toFixed(1);
-                document.getElementById('freteForm').dataset.price = totalPrice.toFixed(2);
+                document.getElementById('freteForm').dataset.distance = distance.toFixed(2);
+                document.getElementById('freteForm').dataset.price = `R$ ${totalPrice.toFixed(2).replace('.', ',')}`;
 
             } catch (error) {
                 console.error('Erro ao calcular distância:', error);
+                document.getElementById('resultsDisplay').classList.remove('show');
+                alert(`Não foi possível calcular a distância real. ${error.message}`);
             }
-        }
-
-        function calculateHaversine(lat1, lon1, lat2, lon2) {
-            const R = 6371;
-            const dLat = (lat2 - lat1) * Math.PI / 180;
-            const dLon = (lon2 - lon1) * Math.PI / 180;
-            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
-            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-            return R * c;
         }
 
         // Form submission
@@ -1342,6 +1388,11 @@
 
             if (!selectedMaterial) {
                 alert('Por favor, selecione um tipo de material.');
+                return;
+            }
+
+            if (!this.dataset.distance || !this.dataset.price) {
+                alert('Calcule o frete antes de solicitar a entrega.');
                 return;
             }
 
@@ -1354,7 +1405,7 @@
             const destinationNumber = document.getElementById('destinationNumber').value;
             const observacoes = document.getElementById('observacoes').value;
             const distance = this.dataset.distance || '0';
-            const price = this.dataset.price || 'R$ 0,00';
+            const price = this.dataset.price;
 
             const materialNames = {
                 'envelope': 'Envelope',
