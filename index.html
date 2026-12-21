@@ -1135,12 +1135,11 @@
     </footer>
 
     <!-- WhatsApp Float -->
-    <a href="https://wa.me/5511999999999" class="whatsapp-float" target="_blank" title="Fale conosco no WhatsApp">💬</a>
+    <a href="https://wa.me/5551991042626" class="whatsapp-float" target="_blank" title="Fale conosco no WhatsApp">💬</a>
 
     <!--
         OPENROUTESERVICE: substitua SUA_CHAVE_OPENROUTESERVICE_AQUI pela sua chave gratuita.
-        A chave pode ficar neste HTML para este teste de baixo volume; restrinja-a ao domínio
-        publicado no painel do OpenRouteService quando essa opção estiver disponível.
+        A chave pode ficar neste HTML para este teste de baixo volume.
     -->
 
     <script>
@@ -1276,7 +1275,6 @@
         document.getElementById('pickupNumber').addEventListener('change', calculateDistance);
         document.getElementById('destinationNumber').addEventListener('change', calculateDistance);
 
-        // Chave gratuita do OpenRouteService. Substitua pelo valor criado no painel do serviço.
         const ORS_API_KEY = 'eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6IjRlZWIwZmEwMmM2OTQ5NDBiYzg3ZmE0ZTkwYTNjZjIzIiwiaCI6Im11cm11cjY0In0=';
 
         async function geocodeWithOpenRouteService(address) {
@@ -1284,7 +1282,7 @@
                 throw new Error('Insira sua chave gratuita do OpenRouteService no index.html.');
             }
 
-            const url = new URL('https://api.openrouteservice.org/geocode/search');
+            const url = new URL('https://api.heigit.org/pelias/v1/search');
             url.searchParams.set('api_key', ORS_API_KEY);
             url.searchParams.set('text', address);
             url.searchParams.set('boundary.country', 'BR');
@@ -1304,14 +1302,13 @@
             return coordinates;
         }
 
-        // Calcula a distância rodoviária real usando OpenRouteService/OSM.
         async function getOpenRouteServiceRoadDistance(origin, destination) {
             const [originCoordinates, destinationCoordinates] = await Promise.all([
                 geocodeWithOpenRouteService(origin),
                 geocodeWithOpenRouteService(destination)
             ]);
 
-            const url = new URL('https://api.openrouteservice.org/v2/directions/driving-car');
+            const url = new URL('https://api.heigit.org/openrouteservice/v2/directions/driving-car');
             url.searchParams.set('api_key', ORS_API_KEY);
             url.searchParams.set('start', `${originCoordinates[0]},${originCoordinates[1]}`);
             url.searchParams.set('end', `${destinationCoordinates[0]},${destinationCoordinates[1]}`);
