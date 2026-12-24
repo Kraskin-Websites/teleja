@@ -1127,14 +1127,14 @@
 
                     <div class="form-grid">
                         <div class="form-group">
-                            <label for="pickupAddressSearch">Endereço de Coleta via CEP<span class="req">*</span></label>
+                            <label for="pickupAddressSearch">Endereço de Coleta <span class="req">*</span></label>
                             <div class="autocomplete-wrap">
-                                <input type="text" id="pickupAddressSearch" name="pickupAddressSearch" placeholder="Digite o nome da rua  ou CEP" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pickupSuggestions" required>
+                                <input type="text" id="pickupAddressSearch" name="pickupAddressSearch" placeholder="Digite o nome da rua ou CEP" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pickupSuggestions" required>
                                 <div id="pickupSuggestions" class="suggestion-list" role="listbox" aria-label="Sugestões de endereço de coleta"></div>
                             </div>
                             <input type="hidden" id="pickupCep" name="pickupCep">
                             <div id="pickupAddressDisplay" class="address-display"></div>
-                            <div class="address-hint">Pesquise ruas de Porto Alegre por nome ou CEP. Fonte: OpenStreetMap / Photon e ViaCEP.</div>
+                            <div class="address-hint">Porto Alegre aparece primeiro; depois, endereços de outras cidades vêm por proximidade. Fonte: OpenStreetMap / Photon e ViaCEP.</div>
                         </div>
                         <div class="form-group">
                             <label for="pickupNumber"> Número da Rua / Sala ou Ap <span class="req">*</span></label>
@@ -1144,14 +1144,14 @@
 
                     <div class="form-grid" style="margin-top: 1.3rem;">
                         <div class="form-group">
-                            <label for="destinationAddressSearch">Endereço de Destino via CEP <span class="req">*</span></label>
+                            <label for="destinationAddressSearch">Endereço de Destino <span class="req">*</span></label>
                             <div class="autocomplete-wrap">
                                 <input type="text" id="destinationAddressSearch" name="destinationAddressSearch" placeholder="Digite o nome da rua ou CEP" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="destinationSuggestions" required>
                                 <div id="destinationSuggestions" class="suggestion-list" role="listbox" aria-label="Sugestões de endereço de destino"></div>
                             </div>
                             <input type="hidden" id="destinationCep" name="destinationCep">
                             <div id="destinationAddressDisplay" class="address-display"></div>
-                            <div class="address-hint">Após selecionar a coleta, destinos próximos aparecem primeiro.</div>
+                            <div class="address-hint">Após selecionar a coleta, Porto Alegre aparece primeiro e os demais endereços vêm por proximidade.</div>
                         </div>
                         <div class="form-group">
                             <label for="destinationNumber">Número de Destino <span class="req">*</span></label>
@@ -1336,54 +1336,100 @@
             return type === 'destination' && pickupLocation ? pickupLocation : PORTO_ALEGRE_CENTER;
         }
 
-        async function searchPortoAlegreStreets(query, reference, signal) {
-            const searchText = /porto\s+alegre/i.test(query) ? query : `${query} Porto Alegre`;
-            const cacheKey = `${normalizeAddressText(searchText)}|${reference.lat.toFixed(3)}|${reference.lon.toFixed(3)}`;
-            if (photonAddressCache.has(cacheKey)) return photonAddressCache.get(cacheKey);
+        const BRAZIL_STATE_UF = {
+            acre: 'AC', alagoas: 'AL', amapa: 'AP', amazonas: 'AM', bahia: 'BA', ceara: 'CE',
+            'distrito federal': 'DF', 'espirito santo': 'ES', goias: 'GO', maranhao: 'MA',
+            'mato grosso': 'MT', 'mato grosso do sul': 'MS', 'minas gerais': 'MG', para: 'PA',
+            paraiba: 'PB', parana: 'PR', pernambuco: 'PE', piaui: 'PI', 'rio de janeiro': 'RJ',
+            'rio grande do norte': 'RN', 'rio grande do sul': 'RS', rondonia: 'RO', roraima: 'RR',
+            'santa catarina': 'SC', 'sao paulo': 'SP', sergipe: 'SE', tocantins: 'TO'
+        };
 
+        function addressStateCode(item) {
+            const code = String(item.statecode || '').trim().toUpperCase();
+            if (/^[A-Z]{2}$/.test(code)) return code;
+            return BRAZIL_STATE_UF[normalizeAddressText(item.state)] || '';
+        }
+
+        async function fetchPhotonFeatures(query, reference, bbox, signal) {
             const url = new URL('https://photon.komoot.io/api/');
-            url.searchParams.set('q', searchText);
+            url.searchParams.set('q', query);
             url.searchParams.set('lat', String(reference.lat));
             url.searchParams.set('lon', String(reference.lon));
             url.searchParams.set('location_bias_scale', '0.1');
-            url.searchParams.set('bbox', PORTO_ALEGRE_BBOX);
+            if (bbox) url.searchParams.set('bbox', bbox);
             url.searchParams.set('countrycode', 'BR');
             url.searchParams.set('layer', 'street');
-            url.searchParams.set('limit', '40');
+            url.searchParams.set('limit', '50');
             url.searchParams.set('lang', 'default');
             const response = await fetch(url.toString(), { signal });
             if (!response.ok) throw new Error('Serviço de busca de ruas indisponível.');
             const data = await response.json();
+            return Array.isArray(data.features) ? data.features : [];
+        }
+
+        async function searchStreetAddresses(query, reference, signal) {
+            const cleanQuery = query.trim();
+            const cacheKey = `${normalizeAddressText(cleanQuery)}|${reference.lat.toFixed(3)}|${reference.lon.toFixed(3)}`;
+            if (photonAddressCache.has(cacheKey)) return photonAddressCache.get(cacheKey);
+
+            // Consulta Porto Alegre primeiro e, sem fixar município, procura também no restante do Brasil.
+            const portoAlegreQuery = /porto\s+alegre/i.test(cleanQuery) ? cleanQuery : `${cleanQuery} Porto Alegre`;
+            const [portoAlegreResponse, brazilResponse] = await Promise.allSettled([
+                fetchPhotonFeatures(portoAlegreQuery, PORTO_ALEGRE_CENTER, PORTO_ALEGRE_BBOX, signal),
+                fetchPhotonFeatures(cleanQuery, reference, '', signal)
+            ]);
+            if (signal && signal.aborted) {
+                const error = new Error('Busca cancelada.');
+                error.name = 'AbortError';
+                throw error;
+            }
+            const fulfilled = [portoAlegreResponse, brazilResponse].filter(result => result.status === 'fulfilled');
+            if (!fulfilled.length) throw portoAlegreResponse.reason || brazilResponse.reason;
+            const features = fulfilled.flatMap(result => result.value);
             const seen = new Set();
-            const results = (data.features || []).map(feature => {
+            const results = features.map(feature => {
                 const props = feature.properties || {};
                 const coords = feature.geometry && feature.geometry.coordinates;
                 if (!Array.isArray(coords) || coords.length < 2) return null;
+                const location = { lon: Number(coords[0]), lat: Number(coords[1]) };
+                if (!Number.isFinite(location.lon) || !Number.isFinite(location.lat)) return null;
                 return {
                     street: props.street || props.name || '',
                     district: props.district || props.locality || '',
                     postcode: (props.postcode || '').trim(),
-                    city: props.city || '',
+                    city: props.city || props.county || '',
+                    state: props.state || '',
+                    statecode: props.statecode || '',
                     countrycode: (props.countrycode || '').toUpperCase(),
-                    location: { lon: Number(coords[0]), lat: Number(coords[1]) }
+                    location
                 };
-            }).filter(item => item && item.street && item.countrycode === 'BR' && normalizeAddressText(item.city).includes('porto alegre'))
-              .map(item => ({ ...item, distance: haversineKm(reference, item.location) }))
+            }).filter(item => item && item.street && item.countrycode === 'BR')
+              .map(item => ({
+                  ...item,
+                  isPortoAlegre: normalizeAddressText(item.city) === 'porto alegre',
+                  distance: haversineKm(reference, item.location)
+              }))
               .filter(item => {
-                  const key = `${normalizeAddressText(item.street)}|${normalizeAddressText(item.district)}|${item.postcode}|${item.location.lat.toFixed(4)}|${item.location.lon.toFixed(4)}`;
+                  const key = `${normalizeAddressText(item.street)}|${normalizeAddressText(item.district)}|${normalizeAddressText(item.city)}|${item.postcode}|${item.location.lat.toFixed(4)}|${item.location.lon.toFixed(4)}`;
                   if (seen.has(key)) return false;
                   seen.add(key);
                   return true;
               })
-              .sort((a, b) => a.distance - b.distance || a.street.localeCompare(b.street, 'pt-BR'));
+              .sort((a, b) => Number(b.isPortoAlegre) - Number(a.isPortoAlegre)
+                  || a.distance - b.distance
+                  || a.street.localeCompare(b.street, 'pt-BR'));
             photonAddressCache.set(cacheKey, results);
             return results;
         }
 
-        async function lookupCepByStreet(street) {
-            const key = normalizeAddressText(street);
+        async function lookupCepByStreet(street, city, stateCode) {
+            const state = String(stateCode || '').trim().toUpperCase();
+            const cityName = String(city || '').trim();
+            if (!street || !cityName || !/^[A-Z]{2}$/.test(state)) return [];
+            const key = `${state}|${normalizeAddressText(cityName)}|${normalizeAddressText(street)}`;
             if (viaCepAddressCache.has(key)) return viaCepAddressCache.get(key);
-            const url = `https://viacep.com.br/ws/RS/Porto%20Alegre/${encodeURIComponent(street)}/json/`;
+            const url = `https://viacep.com.br/ws/${encodeURIComponent(state)}/${encodeURIComponent(cityName)}/${encodeURIComponent(street)}/json/`;
             try {
                 const response = await fetch(url);
                 if (!response.ok) return [];
@@ -1400,10 +1446,17 @@
         async function locationForCep(address) {
             if (!address.logradouro) return null;
             try {
-                const rows = await searchPortoAlegreStreets(`${address.logradouro} ${address.bairro || ''}`, PORTO_ALEGRE_CENTER);
+                const city = address.localidade || '';
+                const rows = await searchStreetAddresses(`${address.logradouro} ${address.bairro || ''} ${city}`, PORTO_ALEGRE_CENTER);
                 const street = normalizeAddressText(address.logradouro);
                 const district = normalizeAddressText(address.bairro);
-                const match = rows.find(row => normalizeAddressText(row.street) === street && (!district || normalizeAddressText(row.district) === district))
+                const cityName = normalizeAddressText(city);
+                const match = rows.find(row => normalizeAddressText(row.street) === street
+                    && (!district || normalizeAddressText(row.district) === district)
+                    && (!cityName || normalizeAddressText(row.city) === cityName))
+                    || rows.find(row => normalizeAddressText(row.street) === street
+                        && (!cityName || normalizeAddressText(row.city) === cityName))
+                    || rows.find(row => normalizeAddressText(row.street) === street && (!district || normalizeAddressText(row.district) === district))
                     || rows.find(row => normalizeAddressText(row.street) === street);
                 return match ? match.location : null;
             } catch (error) {
@@ -1442,7 +1495,17 @@
                 return;
             }
 
-            results.slice(0, 12).forEach((item, index) => {
+            const portoAlegreResults = results.filter(item => item.isPortoAlegre);
+            const otherCityResults = results.filter(item => !item.isPortoAlegre);
+            const portoAlegreLimit = otherCityResults.length
+                ? Math.min(7, portoAlegreResults.length)
+                : Math.min(12, portoAlegreResults.length);
+            const visibleResults = [
+                ...portoAlegreResults.slice(0, portoAlegreLimit),
+                ...otherCityResults.slice(0, 12 - portoAlegreLimit)
+            ];
+
+            visibleResults.forEach((item, index) => {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'suggestion-option';
@@ -1456,7 +1519,8 @@
                 street.textContent = item.street;
                 const detail = document.createElement('span');
                 detail.className = 'suggestion-detail';
-                detail.textContent = [item.district, 'Porto Alegre - RS'].filter(Boolean).join(' · ');
+                const cityState = [item.city, item.state || addressStateCode(item)].filter(Boolean).join(', ');
+                detail.textContent = [item.district, cityState].filter(Boolean).join(' · ');
                 main.append(street, detail);
                 const meta = document.createElement('span');
                 meta.className = 'suggestion-meta';
@@ -1470,8 +1534,8 @@
             const note = document.createElement('div');
             note.className = 'suggestion-message';
             note.textContent = type === 'destination' && pickupLocation
-                ? 'Endereços ordenados da coleta mais próxima para a mais distante.'
-                : 'Endereços ordenados pela proximidade do Centro de Porto Alegre.';
+                ? 'Porto Alegre aparece primeiro; os demais endereços vêm em ordem de proximidade da coleta.'
+                : 'Porto Alegre aparece primeiro; os demais endereços vêm em ordem de proximidade do Centro de Porto Alegre.';
             list.appendChild(note);
             list.classList.add('open');
             input.setAttribute('aria-expanded', 'true');
@@ -1482,7 +1546,8 @@
             const input = document.getElementById(isPickup ? 'pickupAddressSearch' : 'destinationAddressSearch');
             const cepField = document.getElementById(isPickup ? 'pickupCep' : 'destinationCep');
             const display = document.getElementById(isPickup ? 'pickupAddressDisplay' : 'destinationAddressDisplay');
-            const fullAddress = [item.street, district || item.district, 'Porto Alegre, RS'].filter(Boolean).join(' - ');
+            const cityState = [item.city, item.state || addressStateCode(item)].filter(Boolean).join(', ');
+            const fullAddress = [item.street, district || item.district, cityState].filter(Boolean).join(' - ');
             input.value = [item.street, district || item.district].filter(Boolean).join(', ');
             cepField.value = cep;
             display.className = 'address-display success';
@@ -1515,13 +1580,15 @@
                 let cep = item.postcode;
                 let district = item.district;
                 if (!cep) {
-                    const matches = await lookupCepByStreet(item.street);
+                    const matches = await lookupCepByStreet(item.street, item.city, addressStateCode(item));
                     const exactStreet = matches.filter(row => normalizeAddressText(row.logradouro) === normalizeAddressText(item.street));
                     const districtMatch = exactStreet.find(row => normalizeAddressText(row.bairro) === normalizeAddressText(district));
                     const fallback = districtMatch || exactStreet[0] || matches[0];
                     if (fallback) {
                         cep = fallback.cep;
                         district = district || fallback.bairro || '';
+                        item.city = item.city || fallback.localidade || '';
+                        item.statecode = item.statecode || fallback.uf || '';
                     }
                 }
                 if (!cep) throw new Error('Não encontrei CEP para essa sugestão. Tente pesquisar pelo CEP ou por outro trecho da rua.');
@@ -1552,13 +1619,13 @@
                 if (!response.ok) throw new Error('Não foi possível consultar esse CEP.');
                 const data = await response.json();
                 if (data.erro) throw new Error('CEP não encontrado. Confira os números e tente novamente.');
-                if (data.uf !== 'RS' || normalizeAddressText(data.localidade) !== 'porto alegre') {
-                    throw new Error('A busca está configurada para endereços de Porto Alegre/RS.');
-                }
                 const item = {
                     street: data.logradouro || 'Rua não identificada',
                     district: data.bairro || '',
                     postcode: data.cep,
+                    city: data.localidade || '',
+                    state: data.uf || '',
+                    statecode: data.uf || '',
                     location: await locationForCep(data)
                 };
                 setAddressSelection(type, item, data.cep, data.bairro || '');
@@ -1578,9 +1645,9 @@
             if (addressSearchControllers[type]) addressSearchControllers[type].abort();
             const controller = new AbortController();
             addressSearchControllers[type] = controller;
-            showAddressSearchMessage(type, 'Procurando ruas de Porto Alegre…');
+            showAddressSearchMessage(type, 'Procurando primeiro em Porto Alegre e depois em outras cidades…');
             try {
-                const results = await searchPortoAlegreStreets(value, referenceForAddressSearch(type), controller.signal);
+                const results = await searchStreetAddresses(value, referenceForAddressSearch(type), controller.signal);
                 if (addressSearchControllers[type] !== controller) return;
                 renderAddressSuggestions(type, results);
             } catch (error) {
