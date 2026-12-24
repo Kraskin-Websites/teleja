@@ -1127,14 +1127,14 @@
 
                     <div class="form-grid">
                         <div class="form-group">
-                            <label for="pickupAddressSearch">Endereço de Coleta <span class="req">*</span></label>
+                            <label for="pickupAddressSearch">Endereço de Coleta via CEP <span class="req">*</span></label>
                             <div class="autocomplete-wrap">
                                 <input type="text" id="pickupAddressSearch" name="pickupAddressSearch" placeholder="Digite o nome da rua ou CEP" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pickupSuggestions" required>
                                 <div id="pickupSuggestions" class="suggestion-list" role="listbox" aria-label="Sugestões de endereço de coleta"></div>
                             </div>
                             <input type="hidden" id="pickupCep" name="pickupCep">
                             <div id="pickupAddressDisplay" class="address-display"></div>
-                            <div class="address-hint">Porto Alegre aparece primeiro; depois, endereços de outras cidades vêm por proximidade. Fonte: OpenStreetMap / Photon e ViaCEP.</div>
+                            <div class="address-hint">Busca por rua deve ser selecionado o bairro correspondente, evite cobrança extra utilizando busca por cep. </div>
                         </div>
                         <div class="form-group">
                             <label for="pickupNumber"> Número da Rua / Sala ou Ap <span class="req">*</span></label>
@@ -1151,7 +1151,7 @@
                             </div>
                             <input type="hidden" id="destinationCep" name="destinationCep">
                             <div id="destinationAddressDisplay" class="address-display"></div>
-                            <div class="address-hint">Após selecionar a coleta, Porto Alegre aparece primeiro e os demais endereços vêm por proximidade.</div>
+                            <div class="address-hint">Certifique-se que o bairro correponde ao numero da rua ou digite o cep.</div>
                         </div>
                         <div class="form-group">
                             <label for="destinationNumber">Número de Destino <span class="req">*</span></label>
