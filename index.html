@@ -1410,12 +1410,13 @@
                   isPortoAlegre: normalizeAddressText(item.city) === 'porto alegre',
                   distance: haversineKm(reference, item.location)
               }))
-              .filter(item => {
-                  const key = `${normalizeAddressText(item.street)}|${normalizeAddressText(item.district)}|${normalizeAddressText(item.city)}|${item.postcode}|${item.location.lat.toFixed(4)}|${item.location.lon.toFixed(4)}`;
-                  if (seen.has(key)) return false;
-                  seen.add(key);
-                  return true;
-              })
+           .filter(item => {
+    const cep = String(item.postcode || '').replace(/\D/g, '');
+    const key = `${normalizeAddressText(item.street)}|${normalizeAddressText(item.district)}|${normalizeAddressText(item.city)}|${cep}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+})
               .sort((a, b) => Number(b.isPortoAlegre) - Number(a.isPortoAlegre)
                   || a.distance - b.distance
                   || a.street.localeCompare(b.street, 'pt-BR'));
