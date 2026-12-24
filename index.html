@@ -507,7 +507,7 @@
             z-index: 2;
             width: 100%;
             max-width: 100%;
-            overflow: hidden;
+            overflow: visible;
         }
 
         .form-grid {
@@ -634,6 +634,55 @@
             border-color: rgba(239, 68, 68, 0.3);
             color: #991b1b;
         }
+
+        /* Address autocomplete */
+        .autocomplete-wrap {
+            position: relative;
+            z-index: 5;
+        }
+
+        .suggestion-list {
+            display: none;
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 0;
+            right: 0;
+            max-height: 300px;
+            overflow-y: auto;
+            background: var(--white);
+            border: 1px solid var(--gray-light);
+            border-radius: 12px;
+            box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18);
+            z-index: 30;
+            padding: 0.35rem;
+        }
+
+        .suggestion-list.open { display: block; }
+
+        .suggestion-option {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            padding: 0.75rem 0.85rem;
+            border: 0;
+            border-radius: 9px;
+            background: transparent;
+            text-align: left;
+            cursor: pointer;
+            color: var(--dark);
+            font: inherit;
+        }
+
+        .suggestion-option:hover,
+        .suggestion-option.active { background: #fffbeb; }
+        .suggestion-main { min-width: 0; }
+        .suggestion-street { display: block; font-weight: 700; line-height: 1.35; }
+        .suggestion-detail { display: block; color: var(--gray); font-size: 0.8rem; line-height: 1.4; margin-top: 0.12rem; }
+        .suggestion-meta { flex: 0 0 auto; text-align: right; font-size: 0.78rem; color: var(--primary-dark); font-weight: 700; }
+        .suggestion-message { padding: 0.8rem 0.9rem; color: var(--gray); font-size: 0.88rem; }
+        .address-hint { margin-top: 0.35rem; color: var(--gray); font-size: 0.78rem; }
 
         /* Results Display */
         .results-display {
@@ -1056,7 +1105,7 @@
                             <div class="material-option" onclick="selectMaterial('caixa', this)">
                                 <span class="mat-icon">📫</span>
                                 <strong>Caixa Pesada</strong>
-                                <p>+R$ 1,00/km</p>
+                                <p>+R$ 0,50/km</p>
                             </div>
                         </div>
                         <input type="hidden" id="material" name="material" required>
@@ -1064,9 +1113,14 @@
 
                     <div class="form-grid">
                         <div class="form-group">
-                            <label for="pickupCep">CEP de Coleta <span class="req">*</span></label>
-                            <input type="text" id="pickupCep" name="pickupCep" placeholder="00000-000" required>
+                            <label for="pickupAddressSearch">Endereço de Coleta e Bairro<span class="req">*</span></label>
+                            <div class="autocomplete-wrap">
+                                <input type="text" id="pickupAddressSearch" name="pickupAddressSearch" placeholder="Digite o nome da rua  ou CEP" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pickupSuggestions" required>
+                                <div id="pickupSuggestions" class="suggestion-list" role="listbox" aria-label="Sugestões de endereço de coleta"></div>
+                            </div>
+                            <input type="hidden" id="pickupCep" name="pickupCep">
                             <div id="pickupAddressDisplay" class="address-display"></div>
+                            <div class="address-hint">Pesquise ruas de Porto Alegre por nome ou CEP. Fonte: OpenStreetMap / Photon e ViaCEP.</div>
                         </div>
                         <div class="form-group">
                             <label for="pickupNumber">Número de Coleta <span class="req">*</span></label>
@@ -1076,9 +1130,14 @@
 
                     <div class="form-grid" style="margin-top: 1.3rem;">
                         <div class="form-group">
-                            <label for="destinationCep">CEP de Destino <span class="req">*</span></label>
-                            <input type="text" id="destinationCep" name="destinationCep" placeholder="00000-000" required>
+                            <label for="destinationAddressSearch">Endereço de Destino <span class="req">*</span></label>
+                            <div class="autocomplete-wrap">
+                                <input type="text" id="destinationAddressSearch" name="destinationAddressSearch" placeholder="Digite o nome da rua ou CEP" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="destinationSuggestions" required>
+                                <div id="destinationSuggestions" class="suggestion-list" role="listbox" aria-label="Sugestões de endereço de destino"></div>
+                            </div>
+                            <input type="hidden" id="destinationCep" name="destinationCep">
                             <div id="destinationAddressDisplay" class="address-display"></div>
+                            <div class="address-hint">Após selecionar a coleta, destinos próximos aparecem primeiro.</div>
                         </div>
                         <div class="form-group">
                             <label for="destinationNumber">Número de Destino <span class="req">*</span></label>
@@ -1146,6 +1205,14 @@
         let selectedMaterial = null;
         let pickupAddress = '';
         let destinationAddress = '';
+        let pickupLocation = null;
+        let destinationLocation = null;
+        const PORTO_ALEGRE_CENTER = { lat: -30.0346, lon: -51.2177 };
+        const PORTO_ALEGRE_BBOX = '-51.32,-30.25,-51.00,-29.85';
+        const addressSearchTimers = { pickup: null, destination: null };
+        const addressSearchControllers = { pickup: null, destination: null };
+        const photonAddressCache = new Map();
+        const viaCepAddressCache = new Map();
         const materialPrices = {
             'envelope': 0,
             'pacote': 0.0,
@@ -1237,6 +1304,330 @@
             }
         }
 
+        function normalizeAddressText(value) {
+            return (value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        }
+
+        function haversineKm(a, b) {
+            const rad = degrees => degrees * Math.PI / 180;
+            const dLat = rad(b.lat - a.lat);
+            const dLon = rad(b.lon - a.lon);
+            const lat1 = rad(a.lat);
+            const lat2 = rad(b.lat);
+            const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+            return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+        }
+
+        function referenceForAddressSearch(type) {
+            return type === 'destination' && pickupLocation ? pickupLocation : PORTO_ALEGRE_CENTER;
+        }
+
+        async function searchPortoAlegreStreets(query, reference, signal) {
+            const searchText = /porto\s+alegre/i.test(query) ? query : `${query} Porto Alegre`;
+            const cacheKey = `${normalizeAddressText(searchText)}|${reference.lat.toFixed(3)}|${reference.lon.toFixed(3)}`;
+            if (photonAddressCache.has(cacheKey)) return photonAddressCache.get(cacheKey);
+
+            const url = new URL('https://photon.komoot.io/api/');
+            url.searchParams.set('q', searchText);
+            url.searchParams.set('lat', String(reference.lat));
+            url.searchParams.set('lon', String(reference.lon));
+            url.searchParams.set('location_bias_scale', '0.1');
+            url.searchParams.set('bbox', PORTO_ALEGRE_BBOX);
+            url.searchParams.set('countrycode', 'BR');
+            url.searchParams.set('layer', 'street');
+            url.searchParams.set('limit', '40');
+            url.searchParams.set('lang', 'default');
+            const response = await fetch(url.toString(), { signal });
+            if (!response.ok) throw new Error('Serviço de busca de ruas indisponível.');
+            const data = await response.json();
+            const seen = new Set();
+            const results = (data.features || []).map(feature => {
+                const props = feature.properties || {};
+                const coords = feature.geometry && feature.geometry.coordinates;
+                if (!Array.isArray(coords) || coords.length < 2) return null;
+                return {
+                    street: props.street || props.name || '',
+                    district: props.district || props.locality || '',
+                    postcode: (props.postcode || '').trim(),
+                    city: props.city || '',
+                    countrycode: (props.countrycode || '').toUpperCase(),
+                    location: { lon: Number(coords[0]), lat: Number(coords[1]) }
+                };
+            }).filter(item => item && item.street && item.countrycode === 'BR' && normalizeAddressText(item.city).includes('porto alegre'))
+              .map(item => ({ ...item, distance: haversineKm(reference, item.location) }))
+              .filter(item => {
+                  const key = `${normalizeAddressText(item.street)}|${normalizeAddressText(item.district)}|${item.postcode}|${item.location.lat.toFixed(4)}|${item.location.lon.toFixed(4)}`;
+                  if (seen.has(key)) return false;
+                  seen.add(key);
+                  return true;
+              })
+              .sort((a, b) => a.distance - b.distance || a.street.localeCompare(b.street, 'pt-BR'));
+            photonAddressCache.set(cacheKey, results);
+            return results;
+        }
+
+        async function lookupCepByStreet(street) {
+            const key = normalizeAddressText(street);
+            if (viaCepAddressCache.has(key)) return viaCepAddressCache.get(key);
+            const url = `https://viacep.com.br/ws/RS/Porto%20Alegre/${encodeURIComponent(street)}/json/`;
+            try {
+                const response = await fetch(url);
+                if (!response.ok) return [];
+                const data = await response.json();
+                const rows = Array.isArray(data) ? data : (data && !data.erro ? [data] : []);
+                viaCepAddressCache.set(key, rows);
+                return rows;
+            } catch (error) {
+                console.warn('Consulta complementar do CEP indisponível:', error);
+                return [];
+            }
+        }
+
+        async function locationForCep(address) {
+            if (!address.logradouro) return null;
+            try {
+                const rows = await searchPortoAlegreStreets(`${address.logradouro} ${address.bairro || ''}`, PORTO_ALEGRE_CENTER);
+                const street = normalizeAddressText(address.logradouro);
+                const district = normalizeAddressText(address.bairro);
+                const match = rows.find(row => normalizeAddressText(row.street) === street && (!district || normalizeAddressText(row.district) === district))
+                    || rows.find(row => normalizeAddressText(row.street) === street);
+                return match ? match.location : null;
+            } catch (error) {
+                console.warn('Não foi possível localizar o CEP no mapa:', error);
+                return null;
+            }
+        }
+
+        function closeAddressSuggestions(type) {
+            const list = document.getElementById(type === 'pickup' ? 'pickupSuggestions' : 'destinationSuggestions');
+            const input = document.getElementById(type === 'pickup' ? 'pickupAddressSearch' : 'destinationAddressSearch');
+            list.classList.remove('open');
+            list.replaceChildren();
+            input.setAttribute('aria-expanded', 'false');
+            input.removeAttribute('aria-activedescendant');
+        }
+
+        function showAddressSearchMessage(type, message) {
+            const list = document.getElementById(type === 'pickup' ? 'pickupSuggestions' : 'destinationSuggestions');
+            const input = document.getElementById(type === 'pickup' ? 'pickupAddressSearch' : 'destinationAddressSearch');
+            list.replaceChildren();
+            const row = document.createElement('div');
+            row.className = 'suggestion-message';
+            row.textContent = message;
+            list.appendChild(row);
+            list.classList.add('open');
+            input.setAttribute('aria-expanded', 'true');
+        }
+
+        function renderAddressSuggestions(type, results) {
+            const list = document.getElementById(type === 'pickup' ? 'pickupSuggestions' : 'destinationSuggestions');
+            const input = document.getElementById(type === 'pickup' ? 'pickupAddressSearch' : 'destinationAddressSearch');
+            list.replaceChildren();
+            if (!results.length) {
+                showAddressSearchMessage(type, 'Nenhuma rua encontrada. Tente outro trecho do nome ou digite o CEP completo.');
+                return;
+            }
+
+            results.slice(0, 12).forEach((item, index) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'suggestion-option';
+                button.id = `${type}AddressSuggestion${index}`;
+                button.setAttribute('role', 'option');
+                button.setAttribute('aria-selected', 'false');
+                const main = document.createElement('span');
+                main.className = 'suggestion-main';
+                const street = document.createElement('span');
+                street.className = 'suggestion-street';
+                street.textContent = item.street;
+                const detail = document.createElement('span');
+                detail.className = 'suggestion-detail';
+                detail.textContent = [item.district, 'Porto Alegre - RS'].filter(Boolean).join(' · ');
+                main.append(street, detail);
+                const meta = document.createElement('span');
+                meta.className = 'suggestion-meta';
+                meta.textContent = `${item.postcode || 'CEP indisponível'} · ${item.distance.toFixed(1)} km`;
+                button.append(main, meta);
+                button.addEventListener('mousedown', event => event.preventDefault());
+                button.addEventListener('click', () => chooseAddressSuggestion(type, item));
+                list.appendChild(button);
+            });
+
+            const note = document.createElement('div');
+            note.className = 'suggestion-message';
+            note.textContent = type === 'destination' && pickupLocation
+                ? 'Endereços ordenados da coleta mais próxima para a mais distante.'
+                : 'Endereços ordenados pela proximidade do Centro de Porto Alegre.';
+            list.appendChild(note);
+            list.classList.add('open');
+            input.setAttribute('aria-expanded', 'true');
+        }
+
+        function setAddressSelection(type, item, cep, district) {
+            const isPickup = type === 'pickup';
+            const input = document.getElementById(isPickup ? 'pickupAddressSearch' : 'destinationAddressSearch');
+            const cepField = document.getElementById(isPickup ? 'pickupCep' : 'destinationCep');
+            const display = document.getElementById(isPickup ? 'pickupAddressDisplay' : 'destinationAddressDisplay');
+            const fullAddress = [item.street, district || item.district, 'Porto Alegre, RS'].filter(Boolean).join(' - ');
+            input.value = [item.street, district || item.district].filter(Boolean).join(', ');
+            cepField.value = cep;
+            display.className = 'address-display success';
+            display.textContent = `Endereço selecionado: ${fullAddress} · CEP ${cep}`;
+            display.style.display = 'block';
+            if (isPickup) {
+                pickupAddress = fullAddress;
+                pickupLocation = item.location || null;
+                const destinationInput = document.getElementById('destinationAddressSearch');
+                if (destinationInput.value.trim().length >= 3) scheduleAddressSearch('destination', destinationInput.value);
+            } else {
+                destinationAddress = fullAddress;
+                destinationLocation = item.location || null;
+            }
+            closeAddressSuggestions(type);
+            document.getElementById('resultsDisplay').classList.remove('show');
+            delete document.getElementById('freteForm').dataset.distance;
+            delete document.getElementById('freteForm').dataset.price;
+            calculateDistance();
+        }
+
+        async function chooseAddressSuggestion(type, item) {
+            const input = document.getElementById(type === 'pickup' ? 'pickupAddressSearch' : 'destinationAddressSearch');
+            const display = document.getElementById(type === 'pickup' ? 'pickupAddressDisplay' : 'destinationAddressDisplay');
+            input.disabled = true;
+            display.className = 'address-display';
+            display.style.display = 'block';
+            display.textContent = 'Confirmando o CEP do endereço…';
+            try {
+                let cep = item.postcode;
+                let district = item.district;
+                if (!cep) {
+                    const matches = await lookupCepByStreet(item.street);
+                    const exactStreet = matches.filter(row => normalizeAddressText(row.logradouro) === normalizeAddressText(item.street));
+                    const districtMatch = exactStreet.find(row => normalizeAddressText(row.bairro) === normalizeAddressText(district));
+                    const fallback = districtMatch || exactStreet[0] || matches[0];
+                    if (fallback) {
+                        cep = fallback.cep;
+                        district = district || fallback.bairro || '';
+                    }
+                }
+                if (!cep) throw new Error('Não encontrei CEP para essa sugestão. Tente pesquisar pelo CEP ou por outro trecho da rua.');
+                setAddressSelection(type, item, cep, district);
+            } catch (error) {
+                display.className = 'address-display error';
+                display.textContent = error.message || 'Não foi possível confirmar o CEP deste endereço.';
+                display.style.display = 'block';
+                if (type === 'pickup') {
+                    pickupAddress = '';
+                    pickupLocation = null;
+                    document.getElementById('pickupCep').value = '';
+                } else {
+                    destinationAddress = '';
+                    destinationLocation = null;
+                    document.getElementById('destinationCep').value = '';
+                }
+            } finally {
+                input.disabled = false;
+                input.focus();
+            }
+        }
+
+        async function chooseCep(type, digits) {
+            showAddressSearchMessage(type, 'Consultando o CEP…');
+            try {
+                const response = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
+                if (!response.ok) throw new Error('Não foi possível consultar esse CEP.');
+                const data = await response.json();
+                if (data.erro) throw new Error('CEP não encontrado. Confira os números e tente novamente.');
+                if (data.uf !== 'RS' || normalizeAddressText(data.localidade) !== 'porto alegre') {
+                    throw new Error('A busca está configurada para endereços de Porto Alegre/RS.');
+                }
+                const item = {
+                    street: data.logradouro || 'Rua não identificada',
+                    district: data.bairro || '',
+                    postcode: data.cep,
+                    location: await locationForCep(data)
+                };
+                setAddressSelection(type, item, data.cep, data.bairro || '');
+            } catch (error) {
+                showAddressSearchMessage(type, error.message || 'Não foi possível encontrar esse CEP.');
+            }
+        }
+
+        async function runAddressSearch(type, query) {
+            const value = query.trim();
+            if (!value) return closeAddressSuggestions(type);
+            const digits = value.replace(/\D/g, '');
+            if (/^\d{8}$/.test(digits)) return chooseCep(type, digits);
+            if (/^\d+$/.test(value)) return showAddressSearchMessage(type, 'Digite os 8 números do CEP para completar o endereço.');
+            if (value.length < 3) return closeAddressSuggestions(type);
+
+            if (addressSearchControllers[type]) addressSearchControllers[type].abort();
+            const controller = new AbortController();
+            addressSearchControllers[type] = controller;
+            showAddressSearchMessage(type, 'Procurando ruas de Porto Alegre…');
+            try {
+                const results = await searchPortoAlegreStreets(value, referenceForAddressSearch(type), controller.signal);
+                if (addressSearchControllers[type] !== controller) return;
+                renderAddressSuggestions(type, results);
+            } catch (error) {
+                if (error.name === 'AbortError') return;
+                showAddressSearchMessage(type, 'Não foi possível buscar agora. Confira a conexão e tente novamente.');
+            }
+        }
+
+        function scheduleAddressSearch(type, query) {
+            clearTimeout(addressSearchTimers[type]);
+            addressSearchTimers[type] = setTimeout(() => runAddressSearch(type, query), 350);
+        }
+
+        function attachAddressSearch(type) {
+            const input = document.getElementById(type === 'pickup' ? 'pickupAddressSearch' : 'destinationAddressSearch');
+            const cepField = document.getElementById(type === 'pickup' ? 'pickupCep' : 'destinationCep');
+            const display = document.getElementById(type === 'pickup' ? 'pickupAddressDisplay' : 'destinationAddressDisplay');
+            input.addEventListener('input', event => {
+                const value = event.target.value;
+                cepField.value = '';
+                display.style.display = 'none';
+                document.getElementById('resultsDisplay').classList.remove('show');
+                delete document.getElementById('freteForm').dataset.distance;
+                delete document.getElementById('freteForm').dataset.price;
+                if (type === 'pickup') {
+                    pickupAddress = '';
+                    pickupLocation = null;
+                } else {
+                    destinationAddress = '';
+                    destinationLocation = null;
+                }
+                scheduleAddressSearch(type, value);
+            });
+            input.addEventListener('keydown', event => {
+                const list = document.getElementById(type === 'pickup' ? 'pickupSuggestions' : 'destinationSuggestions');
+                const options = [...list.querySelectorAll('.suggestion-option')];
+                const active = options.findIndex(option => option.classList.contains('active'));
+                if (event.key === 'ArrowDown' && options.length) {
+                    event.preventDefault();
+                    const next = (active + 1) % options.length;
+                    options.forEach(option => option.classList.remove('active'));
+                    options[next].classList.add('active');
+                    input.setAttribute('aria-activedescendant', options[next].id);
+                } else if (event.key === 'ArrowUp' && options.length) {
+                    event.preventDefault();
+                    const next = active <= 0 ? options.length - 1 : active - 1;
+                    options.forEach(option => option.classList.remove('active'));
+                    options[next].classList.add('active');
+                    input.setAttribute('aria-activedescendant', options[next].id);
+                } else if (event.key === 'Enter' && active >= 0) {
+                    event.preventDefault();
+                    options[active].click();
+                } else if (event.key === 'Escape') {
+                    closeAddressSuggestions(type);
+                }
+            });
+            input.addEventListener('blur', () => setTimeout(() => closeAddressSuggestions(type), 180));
+        }
+        attachAddressSearch('pickup');
+        attachAddressSearch('destination');
+
         // Format phone
         document.getElementById('telefone').addEventListener('input', function(e) {
             let v = e.target.value.replace(/\D/g, '').slice(0, 11);
@@ -1246,32 +1637,6 @@
             e.target.value = v;
         });
 
-        document.getElementById('pickupCep').addEventListener('input', function(e) {
-            let value = e.target.value.replace(/\D/g, '');
-            if (value.length > 5) {
-                value = value.slice(0, 5) + '-' + value.slice(5, 8);
-            }
-            e.target.value = value;
-
-            if (value.length === 9) {
-                fetchAndDisplayAddress(value, 'pickup');
-            }
-        });
-
-        document.getElementById('destinationCep').addEventListener('input', function(e) {
-            let value = e.target.value.replace(/\D/g, '');
-            if (value.length > 5) {
-                value = value.slice(0, 5) + '-' + value.slice(5, 8);
-            }
-            e.target.value = value;
-
-            if (value.length === 9) {
-                fetchAndDisplayAddress(value, 'destination');
-            }
-        });
-
-        document.getElementById('pickupCep').addEventListener('change', calculateDistance);
-        document.getElementById('destinationCep').addEventListener('change', calculateDistance);
         document.getElementById('pickupNumber').addEventListener('change', calculateDistance);
         document.getElementById('destinationNumber').addEventListener('change', calculateDistance);
 
